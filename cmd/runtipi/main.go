@@ -171,14 +171,20 @@ func main() {
 		Short: "Manage Runtipi apps",
 	}
 
+	runApp := func(cmd *cobra.Command) error {
+		cmd.SilenceUsage = true
+		cmd.SilenceErrors = true
+		return commands.RunApp(appArgs)
+	}
+
 	appStartCmd := &cobra.Command{
 		Use:   "start [app-id]",
 		Short: "Start an app",
 		Args:  cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			appArgs.Command = types.AppCommandStart
 			appArgs.ID = args[0]
-			commands.RunApp(appArgs)
+			return runApp(cmd)
 		},
 	}
 
@@ -186,10 +192,10 @@ func main() {
 		Use:   "stop [app-id]",
 		Short: "Stop an app",
 		Args:  cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			appArgs.Command = types.AppCommandStop
 			appArgs.ID = args[0]
-			commands.RunApp(appArgs)
+			return runApp(cmd)
 		},
 	}
 
@@ -197,10 +203,10 @@ func main() {
 		Use:   "uninstall [app-id]",
 		Short: "Uninstall an app",
 		Args:  cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			appArgs.Command = types.AppCommandUninstall
 			appArgs.ID = args[0]
-			commands.RunApp(appArgs)
+			return runApp(cmd)
 		},
 	}
 
@@ -209,10 +215,10 @@ func main() {
 		Short: "Reset an app",
 		Long:  "Reset an app to its initial state. This will delete all data and settings for the app.",
 		Args:  cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			appArgs.Command = types.AppCommandReset
 			appArgs.ID = args[0]
-			commands.RunApp(appArgs)
+			return runApp(cmd)
 		},
 	}
 
@@ -220,10 +226,10 @@ func main() {
 		Use:   "update [app-id]",
 		Short: "Update an app",
 		Args:  cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			appArgs.Command = types.AppCommandUpdate
 			appArgs.ID = args[0]
-			commands.RunApp(appArgs)
+			return runApp(cmd)
 		},
 	}
 	appUpdateCmd.Flags().BoolVar(&appArgs.PerformBackup, "backup", false, "Create a backup before updating (disabled by default)")
@@ -234,10 +240,10 @@ func main() {
 		Use:   "backup [app-id]",
 		Short: "Backup an app",
 		Args:  cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			appArgs.Command = types.AppCommandBackup
 			appArgs.ID = args[0]
-			commands.RunApp(appArgs)
+			return runApp(cmd)
 		},
 	}
 
@@ -245,11 +251,11 @@ func main() {
 		Use:   "restore [app-id] [backup-filename]",
 		Short: "Restore an app from a backup",
 		Args:  cobra.ExactArgs(2),
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			appArgs.Command = types.AppCommandRestore
 			appArgs.ID = args[0]
 			appArgs.BackupFilename = args[1]
-			commands.RunApp(appArgs)
+			return runApp(cmd)
 		},
 	}
 
@@ -257,10 +263,10 @@ func main() {
 		Use:   "list-backups [app-id]",
 		Short: "List backups for an app",
 		Args:  cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			appArgs.Command = types.AppCommandListBackups
 			appArgs.ID = args[0]
-			commands.RunApp(appArgs)
+			return runApp(cmd)
 		},
 	}
 
@@ -268,29 +274,29 @@ func main() {
 		Use:   "delete-backup [app-id] [backup-filename]",
 		Short: "Delete a specific backup of an app",
 		Args:  cobra.ExactArgs(2),
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			appArgs.Command = types.AppCommandDeleteBackup
 			appArgs.ID = args[0]
 			appArgs.BackupFilename = args[1]
-			commands.RunApp(appArgs)
+			return runApp(cmd)
 		},
 	}
 
 	appStartAllCmd := &cobra.Command{
 		Use:   "start-all",
 		Short: "Start all apps",
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			appArgs.Command = types.AppCommandStartAll
-			commands.RunApp(appArgs)
+			return runApp(cmd)
 		},
 	}
 
 	appStopAllCmd := &cobra.Command{
 		Use:   "stop-all",
 		Short: "Stop all apps",
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			appArgs.Command = types.AppCommandStopAll
-			commands.RunApp(appArgs)
+			return runApp(cmd)
 		},
 	}
 
@@ -298,9 +304,9 @@ func main() {
 		Use:   "available-updates",
 		Short: "List apps with available updates",
 		Args:  cobra.NoArgs,
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			appArgs.Command = types.AppCommandAvailableUpdates
-			commands.RunApp(appArgs)
+			return runApp(cmd)
 		},
 	}
 

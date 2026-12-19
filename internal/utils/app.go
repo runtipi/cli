@@ -4,8 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
-	"strconv"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -18,45 +17,42 @@ type AppBackup struct {
 	CreatedAt string
 }
 
+func validBackupComponent(value string) bool {
+	return filepath.IsLocal(value) && value != "." && !strings.ContainsAny(value, "/:\\")
+}
+
 func GetAppBackups(urn string) ([]AppBackup, error) {
-	uparts := strings.SplitN(urn, ":", 2)
-	if len(uparts) != 2 {
-		return nil, errors.New("error invalid URN")
+	app, store, ok := strings.Cut(urn, ":")
+	if !ok || !validBackupComponent(app) || !validBackupComponent(store) {
+		return nil, errors.New("invalid app URN")
 	}
-	backupsDir := path.Join(config.RootFolder, "backups", uparts[1], uparts[0])
-	files, err := os.ReadDir(backupsDir)
+
+	files, err := os.ReadDir(filepath.Join(config.RootFolder, "backups", store, app))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
+
 	var backups []AppBackup
 	for _, file := range files {
-		if file.IsDir() || !strings.HasSuffix(file.Name(), ".tar.gz") {
+		name := file.Name()
+		if strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".tar.gz") {
 			continue
 		}
-		bparts := strings.SplitN(strings.TrimSuffix(file.Name(), ".tar.gz"), "-", 2)
-		if len(bparts) < 2 || bparts[0] != urn {
-			continue
-		}
-		sTimestamp := bparts[1]
-		iTimestamp, err := strconv.ParseInt(sTimestamp, 10, 64)
-		if err != nil {
-			continue
-		}
-		tz, err := time.LoadLocation(os.Getenv("TZ"))
-		if err != nil {
-			continue
-		}
-		createdAt := time.UnixMilli(iTimestamp).In(tz).String()
 		info, err := file.Info()
 		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
 			continue
 		}
-		size := info.Size()
-		sizeStr := fmt.Sprintf("%.2f MB", float64(size)/1024/1024)
+
 		backups = append(backups, AppBackup{
-			Name:      file.Name(),
-			Size:      sizeStr,
-			CreatedAt: createdAt,
+			Name:      name,
+			Size:      fmt.Sprintf("%.2f MB", float64(info.Size())/1024/1024),
+			CreatedAt: info.ModTime().In(time.Local).String(),
 		})
 	}
 	return backups, nil

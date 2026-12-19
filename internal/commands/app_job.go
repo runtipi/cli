@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/runtipi/cli/internal/components"
+	"github.com/runtipi/cli/internal/types"
 	"github.com/runtipi/cli/internal/utils"
 )
 
@@ -44,7 +45,13 @@ func pollAppJob(ctx context.Context, interval time.Duration, fetch func() (*appJ
 		case "succeeded":
 			return job, nil
 		case "failed", "cancelled":
+			if job.Message == "" {
+				return job, fmt.Errorf("operation %s", job.Status)
+			}
 			return job, fmt.Errorf("%s", job.Message)
+		case "accepted", "queued", "running", "cancelling":
+		default:
+			return job, fmt.Errorf("unknown job status %q", job.Status)
 		}
 
 		timer := time.NewTimer(interval)
@@ -57,31 +64,39 @@ func pollAppJob(ctx context.Context, interval time.Duration, fetch func() (*appJ
 	}
 }
 
-func handleAppJobResponse(appID string, spin *components.Spinner, resp *http.Response, err error, successMessage, errorMessage string) {
+func handleAppJobResponse(args types.AppArgs, spin *components.Spinner, resp *http.Response, err error, successMessage, errorMessage string) error {
 	defer spin.Finish()
 	if err != nil {
 		spin.Fail(errorMessage)
-		fmt.Printf("Error: %v\n", err)
-		return
+		return err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(resp.Body)
 		spin.Fail(errorMessage)
-		fmt.Printf("Response: %s\n", body)
-		return
+		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, body)
 	}
 
 	var request AppResponseBody
 	if err := json.NewDecoder(resp.Body).Decode(&request); err != nil {
-		spin.Fail("Failed to decode the job response")
-		return
+		spin.Fail(errorMessage)
+		return fmt.Errorf("invalid job response: %w", err)
+	}
+
+	if request.RequestID == "" {
+		spin.Fail(errorMessage)
+		return fmt.Errorf("missing request ID")
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	jobURL := fmt.Sprintf("%s/%s/job?requestId=%s", utils.GetAPIBaseURL("app-lifecycle"), url.PathEscape(appID), url.QueryEscape(request.RequestID))
+	base := utils.GetAPIBaseURL("app-lifecycle") + "/" + url.PathEscape(args.ID)
+	jobURL := base + "/operations/" + url.PathEscape(request.RequestID)
+	showProgress := args.Command == types.AppCommandUpdate || args.Command == types.AppCommandBackup
+	if showProgress {
+		jobURL = base + "/job?requestId=" + url.QueryEscape(request.RequestID)
+	}
 
 	job, err := pollAppJob(ctx, time.Second, func() (*appJob, error) {
 		response, err := utils.APIRequestWithContext(ctx, jobURL, "GET", "")
@@ -96,18 +111,27 @@ func handleAppJobResponse(appID string, spin *components.Spinner, resp *http.Res
 		var body struct {
 			Job *appJob `json:"job"`
 		}
-		err = json.NewDecoder(response.Body).Decode(&body)
-		return body.Job, err
+		if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+			return nil, err
+		}
+		if body.Job == nil || body.Job.RequestID != request.RequestID {
+			return nil, fmt.Errorf("no matching job for request %s", request.RequestID)
+		}
+		return body.Job, nil
 	}, func(job *appJob) {
-		spin.SetMessage(fmt.Sprintf("%s: %s — %d files, %.1f MB copied, %.1f MB compressed", appID, job.Phase, job.FilesCopied, float64(job.BytesCopied)/1024/1024, float64(job.ArchiveBytes)/1024/1024))
+		if showProgress {
+			spin.SetMessage(fmt.Sprintf("%s: %s — %d files, %.1f MB copied, %.1f MB compressed", args.ID, job.Phase, job.FilesCopied, float64(job.BytesCopied)/1024/1024, float64(job.ArchiveBytes)/1024/1024))
+		}
 	})
 
 	if job == nil {
-		spin.Warn("Stopped following progress. The job may still be running; check the app page to follow or cancel it.")
-		fmt.Printf("Details: %v\n", err)
-	} else if err != nil {
-		spin.Fail(job.Message)
-	} else {
-		spin.Succeed(successMessage)
+		spin.Warn("Stopped following progress. The app operation may still be running.")
+		return err
 	}
+	if err != nil {
+		spin.Fail(errorMessage)
+		return err
+	}
+	spin.Succeed(successMessage)
+	return nil
 }
