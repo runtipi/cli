@@ -2,14 +2,12 @@
 package commands
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/olekukonko/tablewriter"
 	"github.com/runtipi/cli/internal/components"
@@ -95,73 +93,21 @@ func FindAvailableUpdates(response InstalledAppsResponse) ([]AppUpdate, error) {
 	return updates, nil
 }
 
-func handleAPIResponse(spin *components.Spinner, resp *http.Response, err error, successMessage, errorMessage string) {
+func handleSimpleAPIResponse(spin *components.Spinner, resp *http.Response, err error, successMessage, errorMessage string) error {
+	defer spin.Finish()
 	if err != nil {
 		spin.Fail(errorMessage)
-		fmt.Printf("Error: %v\n", err)
-		spin.Finish()
-		return
+		return err
 	}
-
 	defer resp.Body.Close()
 
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		if resp.StatusCode == 204 || resp.ContentLength == 0 {
-			spin.Succeed(successMessage)
-			spin.Finish()
-			return
-		}
-
-		var body AppResponseBody
-		err := json.NewDecoder(resp.Body).Decode(&body)
-
-		if err != nil {
-			spin.Fail("Failed to decode response body")
-			fmt.Printf("Error decoding response: %v\n", err)
-			spin.Finish()
-			return
-		}
-
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-
-		_, success := utils.WaitForEvent(ctx, time.Minute*2, func(event utils.EventData) bool {
-			return event.RequestID == body.RequestID
-		})
-
-		if !success {
-			spin.Fail(errorMessage)
-		} else {
-			spin.Succeed(successMessage)
-		}
-	} else {
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(resp.Body)
-		fmt.Printf("Error code: %d\n", resp.StatusCode)
-		fmt.Printf("Response: %s\n", string(body))
 		spin.Fail(errorMessage)
+		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, body)
 	}
-}
-
-func handleSimpleAPIResponse(spin *components.Spinner, resp *http.Response, err error, successMessage, errorMessage string) {
-	if err != nil {
-		spin.Fail(errorMessage)
-		fmt.Printf("Error: %v\n", err)
-		spin.Finish()
-		return
-	}
-
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		spin.Succeed(successMessage)
-	} else {
-		body, _ := io.ReadAll(resp.Body)
-		fmt.Printf("Error code: %d\n", resp.StatusCode)
-		fmt.Printf("Response: %s\n", string(body))
-		spin.Fail(errorMessage)
-	}
-
-	spin.Finish()
+	spin.Succeed(successMessage)
+	return nil
 }
 
 func handleAvailableUpdates() {
@@ -225,7 +171,7 @@ func handleAvailableUpdates() {
 	table.Render()
 }
 
-func RunApp(args types.AppArgs) {
+func RunApp(args types.AppArgs) error {
 	lifecycleURL := utils.GetAPIBaseURL("app-lifecycle")
 	backupsURL := utils.GetAPIBaseURL("backups")
 
@@ -235,56 +181,55 @@ func RunApp(args types.AppArgs) {
 		url := fmt.Sprintf("%s/%s/start", lifecycleURL, args.ID)
 		resp, err := utils.APIRequest(url, "POST", "{}")
 		errorMessage := fmt.Sprintf("Failed to start app %s. See logs/error.log for more details.", args.ID)
-		handleAPIResponse(spin, resp, err, "App started successfully!", errorMessage)
+		return handleAppJobResponse(args, spin, resp, err, "App started successfully!", errorMessage)
 
 	case types.AppCommandStop:
 		spin := components.NewSpinner(fmt.Sprintf("Stopping app %s...", args.ID))
 		url := fmt.Sprintf("%s/%s/stop", lifecycleURL, args.ID)
 		resp, err := utils.APIRequest(url, "POST", "{}")
 		errorMessage := fmt.Sprintf("Failed to stop app %s. See logs/error.log for more details.", args.ID)
-		handleAPIResponse(spin, resp, err, "App stopped successfully!", errorMessage)
+		return handleAppJobResponse(args, spin, resp, err, "App stopped successfully!", errorMessage)
 
 	case types.AppCommandUninstall:
 		spin := components.NewSpinner(fmt.Sprintf("Uninstalling app %s...", args.ID))
 		url := fmt.Sprintf("%s/%s/uninstall", lifecycleURL, args.ID)
 		resp, err := utils.APIRequest(url, "DELETE", `{"removeBackups": false}`)
 		errorMessage := fmt.Sprintf("Failed to uninstall app %s. See logs/error.log for more details.", args.ID)
-		handleAPIResponse(spin, resp, err, "App uninstalled successfully!", errorMessage)
+		return handleAppJobResponse(args, spin, resp, err, "App uninstalled successfully!", errorMessage)
 
 	case types.AppCommandReset:
 		spin := components.NewSpinner(fmt.Sprintf("Resetting app %s...", args.ID))
 		url := fmt.Sprintf("%s/%s/reset", lifecycleURL, args.ID)
 		resp, err := utils.APIRequest(url, "POST", "{}")
 		errorMessage := fmt.Sprintf("Failed to reset app %s. See logs/error.log for more details.", args.ID)
-		handleAPIResponse(spin, resp, err, "App reset successfully!", errorMessage)
+		return handleAppJobResponse(args, spin, resp, err, "App reset successfully!", errorMessage)
 
 	case types.AppCommandBackup:
 		spin := components.NewSpinner(fmt.Sprintf("Backing up app %s...", args.ID))
 		url := fmt.Sprintf("%s/%s/backup", backupsURL, args.ID)
 		resp, err := utils.APIRequest(url, "POST", "{}")
 		errorMessage := fmt.Sprintf("Failed to backup app %s. See logs/error.log for more details.", args.ID)
-		handleAppJobResponse(args.ID, spin, resp, err, "App backup created successfully!", errorMessage)
+		return handleAppJobResponse(args, spin, resp, err, "App backup created successfully!", errorMessage)
 
 	case types.AppCommandRestore:
 		spin := components.NewSpinner(fmt.Sprintf("Restoring app %s from %s backup...", args.ID, args.BackupFilename))
 		url := fmt.Sprintf("%s/%s/restore", backupsURL, args.ID)
 		resp, err := utils.APIRequest(url, "POST", fmt.Sprintf(`{"filename":"%s"}`, args.BackupFilename))
 		errorMessage := fmt.Sprintf("Failed to restore app %s. See logs/error.log for more details.", args.ID)
-		handleAPIResponse(spin, resp, err, "App restored successfully!", errorMessage)
+		return handleAppJobResponse(args, spin, resp, err, "App restored successfully!", errorMessage)
 
 	case types.AppCommandListBackups:
 		spin := components.NewSpinner(fmt.Sprintf("Getting backups for app %s...", args.ID))
 		backups, err := utils.GetAppBackups(args.ID)
 		if err != nil {
 			spin.Fail(fmt.Sprintf("Failed to get backups for app %s.", args.ID))
-			fmt.Printf("Error: %v\n", err)
 			spin.Finish()
-			return
+			return err
 		}
 		if len(backups) == 0 {
 			spin.Warn(fmt.Sprintf("No backups found for app %s.", args.ID))
 			spin.Finish()
-			return
+			return nil
 		}
 		spin.Succeed(fmt.Sprintf("Found %d backups for app %s.", len(backups), args.ID))
 		spin.Finish()
@@ -304,14 +249,14 @@ func RunApp(args types.AppArgs) {
 		url := fmt.Sprintf("%s/%s", backupsURL, args.ID)
 		resp, err := utils.APIRequest(url, "DELETE", fmt.Sprintf(`{"filename":"%s"}`, args.BackupFilename))
 		errorMessage := fmt.Sprintf("Failed to delete backup %s. See logs/error.log for more details.", args.BackupFilename)
-		handleAPIResponse(spin, resp, err, "Backup deleted successfully!", errorMessage)
+		return handleSimpleAPIResponse(spin, resp, err, "Backup deleted successfully!", errorMessage)
 
 	case types.AppCommandUpdate:
 		spin := components.NewSpinner(fmt.Sprintf("Updating app %s...", args.ID))
 		url := fmt.Sprintf("%s/%s/update", lifecycleURL, args.ID)
 		resp, err := utils.APIRequest(url, "PATCH", fmt.Sprintf(`{"performBackup": %t}`, args.PerformBackup && !args.NoBackup))
 		errorMessage := fmt.Sprintf("Failed to update app %s. See logs/error.log for more details.", args.ID)
-		handleAppJobResponse(args.ID, spin, resp, err, "App updated successfully!", errorMessage)
+		return handleAppJobResponse(args, spin, resp, err, "App updated successfully!", errorMessage)
 
 	case types.AppCommandAvailableUpdates:
 		handleAvailableUpdates()
@@ -321,13 +266,14 @@ func RunApp(args types.AppArgs) {
 		url := fmt.Sprintf("%s/start-all", lifecycleURL)
 		resp, err := utils.APIRequest(url, "POST", "{}")
 		errorMessage := "Failed to start all apps. See logs/error.log for more details."
-		handleSimpleAPIResponse(spin, resp, err, "All apps start queued successfully!", errorMessage)
+		return handleSimpleAPIResponse(spin, resp, err, "All apps start queued successfully!", errorMessage)
 
 	case types.AppCommandStopAll:
 		spin := components.NewSpinner("Stopping all apps...")
 		url := fmt.Sprintf("%s/stop-all", lifecycleURL)
 		resp, err := utils.APIRequest(url, "POST", "{}")
 		errorMessage := "Failed to stop all apps. See logs/error.log for more details."
-		handleSimpleAPIResponse(spin, resp, err, "All apps stop queued successfully!", errorMessage)
+		return handleSimpleAPIResponse(spin, resp, err, "All apps stop queued successfully!", errorMessage)
 	}
+	return nil
 }
